@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -172,6 +173,7 @@ type service struct {
 	base    string
 	state   *store.State
 	syncReq chan struct{}
+	books   atomic.Int64 // last known book count, for Status
 
 	mu         sync.Mutex
 	cfg        store.Config
@@ -195,12 +197,18 @@ func (s *service) Configure(cfg store.Config) error {
 	s.mu.Unlock()
 	if cfg.Server != "" && cfg.Username != "" {
 		account := cfg.Username + "@" + cfg.Server
+		// Stop the syncer before taking the book list: it needs the list to stop
+		s.state.Mu.Lock()
+		switching := s.state.Account != account && s.state.Account != "" && len(s.state.Books) > 0
+		s.state.Mu.Unlock()
+		if switching {
+			s.stopSyncer()
+		}
 		s.state.Mu.Lock()
 		if s.state.Account != account {
 			// Signed in to a different account: the synced books belong to the old one
 			if s.state.Account != "" && len(s.state.Books) > 0 {
 				log.Printf("abs-sync: signed in as %s, removing %d books from %s", account, len(s.state.Books), s.state.Account)
-				s.stopSyncer()
 				s.store.Forget(s.state)
 			}
 			s.state.Account = account
@@ -223,16 +231,23 @@ func (s *service) SyncNow() {
 }
 
 func (s *service) Status() web.Status {
+	// Never wait for the book list while holding s.mu: the syncer can hold the book list during a
+	// request to Audiobookshelf that refreshes the login, which takes s.mu (OnTokens), and the two
+	// would wait for each other forever. And never wait for it at all: the syncer may hold it for
+	// a slow request, and the setup screen gives up after 60 s and says the service is offline.
+	books := s.books.Load()
+	if s.state.Mu.TryLock() {
+		books = int64(len(s.state.Books))
+		s.state.Mu.Unlock()
+		s.books.Store(books)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.state.Mu.Lock()
-	books := len(s.state.Books)
-	s.state.Mu.Unlock()
 	st := web.Status{
 		SignedIn:      s.cfg.Server != "" && (s.cfg.Tokens.Access != "" || s.cfg.Tokens.Legacy != ""),
 		Server:        s.cfg.Server,
 		Username:      s.cfg.Username,
-		Books:         books,
+		Books:         int(books),
 		Syncing:       s.syncing,
 		LastResult:    s.lastResult,
 		LastError:     s.lastError,
