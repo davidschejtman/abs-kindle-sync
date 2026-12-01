@@ -80,6 +80,18 @@
           "supported_platforms": [
             "kindlehf"
           ]
+        },
+        {
+          "url": "https://github.com/josephyancey/abs-kindle-sync/releases/download/v0.1.8/audiobookshelf-sync_0.1.8_kindlehf.kpkg",
+          "version": [
+            0,
+            1,
+            8
+          ],
+          "dependencies": [],
+          "supported_platforms": [
+            "kindlehf"
+          ]
         }
       ]
     }
