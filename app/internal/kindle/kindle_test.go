@@ -89,3 +89,21 @@ func TestParseUSBDriveMode(t *testing.T) {
 		t.Fatalf("got %+v %v", ev, ok)
 	}
 }
+
+func TestDialogIn(t *testing.T) {
+	// xwininfo -root -tree on a Paperwhite 5 (5.18.5), trimmed
+	reading := `     0x160004a "L:A_N:application_ID:com.lab126.booklet.reader_M:false_PC:N_RC:true_WT:true_ASR:true_O:URL_WTNB:true_WTPB:true_S:-2_DM:N": ()  1648x1236+0+0  +0+0  MapState=IsViewable
+     0x1600093 "L:C_N:footerBar_ID:com.lab126.booklet.reader_M:false_RC:true": ()  1648x311+0+925  +0+925  MapState=IsViewable`
+	if dialogIn(reading) {
+		t.Fatal("no dialog while reading")
+	}
+	startActions := reading + `
+     0x16000f1 "L:D_N:non-centered_ID:com.lab126.booklet.reader_M:dismissible_RD:false_FH:F_RC:false_CLRD:true_A:StartActionsDialog": ()  1400x1000+124+100  +124+100  MapState=IsViewable`
+	if !dialogIn(startActions) {
+		t.Fatal("About this book not seen")
+	}
+	if dialogIn(reading + `
+     0x16000f1 "L:D_N:non-centered_ID:com.lab126.booklet.reader_A:StartActionsDialog": ()  1x1+0+0  +0+0  MapState=IsUnMapped`) {
+		t.Fatal("a hidden dialog counted")
+	}
+}

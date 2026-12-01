@@ -273,6 +273,28 @@ func Prompt(script, title, message, detail string, timeout time.Duration) string
 	return strings.TrimSpace(string(out))
 }
 
+// DialogShowing reports whether a dialog is on screen, such as the reader's "About this book"
+// screen (Start Actions) on a book's first open. Dialogs are windows on the window manager's
+// dialog layer, whose names start with "L:D_".
+func DialogShowing() bool {
+	cmd := exec.Command("xwininfo", "-root", "-tree")
+	cmd.Env = append(os.Environ(), "DISPLAY=:0")
+	out, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	return dialogIn(string(out))
+}
+
+func dialogIn(tree string) bool {
+	for _, line := range strings.Split(tree, "\n") {
+		if strings.Contains(line, `"L:D_`) && strings.Contains(line, "IsViewable") {
+			return true
+		}
+	}
+	return false
+}
+
 // Notify shows a short message at the bottom of the screen with FBInk, then clears it.
 func Notify(fbink, message string) {
 	exec.Command(fbink, "-q", "-y", "-3", "-m", message).Run()

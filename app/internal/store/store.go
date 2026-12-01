@@ -38,6 +38,9 @@ type Book struct {
 	// Cover is the library thumbnail written for the book (see package cover).
 	Cover     string `json:"cover,omitempty"`
 	ReaderURL string `json:"reader_url,omitempty"`
+	// Opened is set once the book has been opened in the reader while the app was running. The
+	// reader shows its "About this book" screen on a first open.
+	Opened bool `json:"opened,omitempty"`
 	// LastPosition is the last Kindle position seen for this book.
 	LastPosition int `json:"last_position"`
 	// SeenUpdate is the ABS progress lastUpdate (ms) the app last pushed or answered for, so

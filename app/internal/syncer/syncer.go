@@ -31,6 +31,11 @@ const (
 	librarySyncEvery = 30 * time.Minute
 	// ownJumpQuiet ignores the reader's own open events right after the app moved it.
 	ownJumpQuiet = 10 * time.Second
+	// firstOpenGrace is how long to watch for the reader's "About this book" screen after a
+	// book's first open before showing the prompt (it appeared about 7 s after opening).
+	firstOpenGrace = 15 * time.Second
+	// dialogWaitMax gives up on offering while a dialog stays open; the next open or wake asks.
+	dialogWaitMax = 5 * time.Minute
 )
 
 // Syncer runs the sync loop.
@@ -144,8 +149,10 @@ func (s *Syncer) handle(ev kindle.Event, push chan struct{}) {
 		if time.Now().Before(s.quietUntil) {
 			return
 		}
+		firstOpen := !book.Opened
+		book.Opened = true
 		// The reader publishes its URL (with the current position) just before this event
-		s.offerABSPosition(book)
+		s.offerABSPosition(book, firstOpen)
 	case kindle.ReaderURL:
 		if book := s.State.BookByPath(ev.Path); book != nil {
 			book.ReaderURL = ev.URL
@@ -202,7 +209,7 @@ func (s *Syncer) handle(ev kindle.Event, push chan struct{}) {
 			s.open = nil
 		}
 		if s.open != nil {
-			s.offerABSPosition(s.open)
+			s.offerABSPosition(s.open, false)
 		}
 		if time.Since(s.lastLibrary) > librarySyncEvery {
 			go s.syncLibrary()
@@ -221,7 +228,7 @@ func (s *Syncer) handle(ev kindle.Event, push chan struct{}) {
 			go s.syncLibrary()
 		}
 		if s.offerPending != nil && s.offerPending == s.open {
-			s.offerABSPosition(s.open)
+			s.offerABSPosition(s.open, false)
 		}
 	}
 }
@@ -243,7 +250,7 @@ func (s *Syncer) mapFor(book *store.Book) *posmap.Map {
 }
 
 // offerABSPosition prompts to move to Audiobookshelf's position when it's newer and elsewhere.
-func (s *Syncer) offerABSPosition(book *store.Book) {
+func (s *Syncer) offerABSPosition(book *store.Book, firstOpen bool) {
 	progress, err := s.Client.GetProgress(book.ItemID)
 	if err != nil {
 		log.Printf("sync: reading progress for %q: %v (will retry when Wi-Fi connects)", book.Title, err)
@@ -278,6 +285,12 @@ func (s *Syncer) offerABSPosition(book *store.Book) {
 		return
 	}
 
+	// Don't draw over (or under) a dialog: the prompt grabs the touchscreen, so a dialog on top
+	// of it couldn't be tapped
+	if !s.waitForDialogs(book, firstOpen) {
+		log.Printf("sync: %q: a dialog stayed open or the book closed; will offer next time", book.Title)
+		return
+	}
 	detail := fmt.Sprintf("%.0f%% · %s", progress.EbookProgress*100, ago(progress.LastUpdate))
 	answer := "yes"
 	if s.Config.AskBeforeJump {
@@ -297,6 +310,36 @@ func (s *Syncer) offerABSPosition(book *store.Book) {
 		kindle.Notify(s.FBInk, "Moved to your Audiobookshelf position")
 	}
 	log.Printf("sync: %q: moved to %d (%s)", book.Title, target, detail)
+}
+
+// waitForDialogs waits until no dialog is on screen. On a book's first open it first gives the
+// reader's "About this book" screen time to appear (it shows a few seconds after the book opens).
+// The book list is released while waiting, so the library sync and setup screen aren't held up.
+// It reports false when a dialog stays open too long or the book is no longer open.
+func (s *Syncer) waitForDialogs(book *store.Book, firstOpen bool) bool {
+	s.State.Mu.Unlock()
+	defer s.State.Mu.Lock()
+	start := time.Now()
+	grace := time.Duration(0)
+	if firstOpen {
+		grace = firstOpenGrace
+	}
+	saw := false
+	for {
+		showing := kindle.DialogShowing()
+		saw = saw || showing
+		if !showing && (saw || time.Since(start) >= grace) {
+			break
+		}
+		if time.Since(start) > dialogWaitMax {
+			return false
+		}
+		time.Sleep(time.Second)
+	}
+	if saw {
+		time.Sleep(time.Second) // let the reader redraw the page under the dialog
+	}
+	return kindle.OpenBook() == book.Path
 }
 
 func (s *Syncer) sendJump() {
